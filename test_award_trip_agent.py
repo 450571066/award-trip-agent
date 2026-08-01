@@ -123,57 +123,7 @@ class FundingRankingClient:
         }
 
 
-class KoreaFilterClient:
-    def call(self, tool, arguments):
-        if tool != "search-flights":
-            return {"flights": []}
-        return {
-            "is_complete": True,
-            "flights": [
-                {
-                    "program": "AC",
-                    "program_name": "Aeroplan",
-                    "airline": "Air Canada",
-                    "origin": arguments["origin"],
-                    "destination": arguments["destination"],
-                    "departure_date": arguments["departure_date"],
-                    "business_miles": 75000,
-                    "business_tax": 20,
-                    "business_seats": 2,
-                    "business_stops": 1,
-                    "business_airlines_codes": ["OZ"],
-                },
-                {
-                    "program": "NH",
-                    "program_name": "ANA Mileage Club",
-                    "airline": "ANA",
-                    "origin": arguments["origin"],
-                    "destination": arguments["destination"],
-                    "departure_date": arguments["departure_date"],
-                    "business_miles": 85000,
-                    "business_tax": 80,
-                    "business_seats": 1,
-                    "business_stops": 1,
-                    "business_airlines_codes": ["NH"],
-                },
-            ],
-        }
-
-
 class AwardTripAgentTest(unittest.TestCase):
-    def test_korea_routes_are_excluded_by_default(self):
-        result = agent.plan_trip(
-            {
-                "segments": [
-                    {"origin": "SFO", "destination": "PEK", "date": "2026-10-20"}
-                ],
-                "top_per_leg": 2,
-            },
-            KoreaFilterClient(),
-        )
-        self.assertTrue(result["query"]["exclude_korea"])
-        self.assertEqual([plan["programs"] for plan in result["plans"]], [["NH"]])
-
     def test_html_report_contains_flight_product_details(self):
         planned = {
             "generated_at": "2026-08-01T09:00:00+00:00",
@@ -193,7 +143,6 @@ class AwardTripAgentTest(unittest.TestCase):
                 "cabin": "business",
                 "passengers": 1,
                 "delta": 3,
-                "exclude_korea": True,
                 "banks": ["capital_one"],
                 "point_value_cents": 1.5,
             },
@@ -259,7 +208,6 @@ class AwardTripAgentTest(unittest.TestCase):
         self.assertIn("San Francisco International Airport", html)
         self.assertIn("Boeing 777-200/300", html)
         self.assertIn("商务舱产品预估", html)
-        self.assertIn("韩国路线已过滤", html)
 
     def test_two_leg_plan_is_ranked_and_filtered(self):
         result = agent.plan_trip(

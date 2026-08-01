@@ -27,24 +27,6 @@ FUNDING_STATUS_RANK = {
 CABINS = {"economy", "premium_economy", "business", "first"}
 RULES_PATH = Path(__file__).with_name("reward_rules.json")
 REPORTS_PATH = Path(__file__).with_name("reports")
-KOREA_AIRPORTS = {
-    "CJU",
-    "CJJ",
-    "GMP",
-    "HIN",
-    "ICN",
-    "KPO",
-    "KUV",
-    "KWJ",
-    "MWX",
-    "PUS",
-    "RSU",
-    "TAE",
-    "USN",
-    "WJU",
-    "YNY",
-}
-KOREA_AIRLINES = {"7C", "BX", "KE", "LJ", "OZ", "RF", "RS", "TW", "YP", "ZE"}
 AIRPORTS = {
     "AMS": ("Amsterdam Airport Schiphol", "Amsterdam", "Netherlands"),
     "CDG": ("Paris Charles de Gaulle Airport", "Paris", "France"),
@@ -260,7 +242,6 @@ def validate_query(
     top_per_leg = int(query.get("top_per_leg", 3))
     max_plans = int(query.get("max_plans", 5))
     point_value_cents = float(query.get("point_value_cents", 1.5))
-    exclude_korea = query.get("exclude_korea", True)
     if not 1 <= passengers <= 9:
         raise ValueError("passengers must be between 1 and 9")
     if not 0 <= delta <= 180:
@@ -269,8 +250,6 @@ def validate_query(
         raise ValueError("top_per_leg must be 1-8 and max_plans must be 1-20")
     if not math.isfinite(point_value_cents) or not 0 < point_value_cents <= 10:
         raise ValueError("point_value_cents must be greater than 0 and at most 10")
-    if not isinstance(exclude_korea, bool):
-        raise TypeError("exclude_korea must be a boolean")
 
     programmes = query.get("programmes", [])
     if isinstance(programmes, str):
@@ -305,7 +284,6 @@ def validate_query(
         "top_per_leg": top_per_leg,
         "max_plans": max_plans,
         "point_value_cents": point_value_cents,
-        "exclude_korea": exclude_korea,
     }
 
 
@@ -366,15 +344,6 @@ def candidate_cost(candidate: dict[str, Any], point_value_cents: float) -> tuple
     )
 
 
-def is_korea_related(candidate: dict[str, Any]) -> bool:
-    airports = {candidate.get("origin"), candidate.get("destination")}
-    airlines = {str(code).upper() for code in candidate.get("operating_airlines", [])}
-    for segment in candidate.get("segments", []):
-        airports.update({segment.get("origin"), segment.get("destination")})
-        airlines.add(str(segment.get("airline_code", "")).upper())
-    return bool((airports & KOREA_AIRPORTS) or (airlines & KOREA_AIRLINES))
-
-
 def search_leg(
     client: FlightpointsClient,
     segment: dict[str, str],
@@ -386,7 +355,6 @@ def search_leg(
     point_value_cents: float,
     banks: list[str],
     rules: dict[str, Any],
-    exclude_korea: bool,
 ) -> list[dict[str, Any]]:
     result = client.call(
         "search-flights",
@@ -440,13 +408,11 @@ def search_leg(
             "segments": [],
             "warnings": [],
         }
-        if exclude_korea and is_korea_related(candidate):
-            continue
         candidates.append(decorate_transfers(candidate, banks, rules))
     candidates.sort(key=lambda item: candidate_cost(item, point_value_cents))
 
     detailed = []
-    for candidate in candidates:
+    for candidate in candidates[:top_per_leg]:
         try:
             details = client.call(
                 "get-flight-details",
@@ -466,11 +432,7 @@ def search_leg(
                 candidate["warnings"].append("No matching detailed itinerary returned")
         except FlightpointsError as exc:
             candidate["warnings"].append(f"Detail lookup failed: {exc}")
-        if exclude_korea and is_korea_related(candidate):
-            continue
         detailed.append(decorate_transfers(candidate, banks, rules))
-        if len(detailed) == top_per_leg:
-            break
     detailed.sort(key=lambda item: candidate_cost(item, point_value_cents))
     return detailed
 
@@ -730,7 +692,6 @@ def plan_trip(
             query["point_value_cents"],
             query["banks"],
             rules,
-            query["exclude_korea"],
         )
         legs.append({"segment": segment, "options": options})
 
@@ -1006,7 +967,6 @@ def write_html_report(
 ) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     formatter = format_route_comparison if mode == "compare" else format_plan
-    query = result.get("query", {})
     plans = result.get("plans", [])
     sections = []
     for number, plan in enumerate(plans, 1):
@@ -1063,9 +1023,6 @@ def write_html_report(
         sections.append(
             f"<article><h2>{html.escape(heading)}</h2>{''.join(legs)}</article>"
         )
-    korea_note = (
-        '<p class="notice">韩国路线已过滤。</p>' if query.get("exclude_korea") else ""
-    )
     report = f"""<!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
@@ -1075,10 +1032,9 @@ def write_html_report(
 body{{font:16px/1.55 system-ui,sans-serif;max-width:960px;margin:auto;padding:32px;color:#172033}}
 article,.leg{{border:1px solid #d9e0ea;border-radius:12px;padding:16px;margin:16px 0}}
 pre{{white-space:pre-wrap;background:#f5f7fa;padding:16px;border-radius:12px;overflow:auto}}
-.notice{{background:#fff4cc;padding:12px;border-radius:8px}} small{{color:#526071}}
+small{{color:#526071}}
 </style>
 <h1>Award Trip Report</h1>
-{korea_note}
 {"".join(sections) if sections else "<p>没有找到完整行程。</p>"}
 <h2>搜索摘要</h2>
 <pre>{html.escape(formatter(result))}</pre>
@@ -1181,14 +1137,6 @@ TOOL_SCHEMA = {
                 "maximum": 10,
                 "default": 1.5,
                 "description": "Point valuation used to balance miles against cash fees.",
-            },
-            "exclude_korea": {
-                "type": "boolean",
-                "default": True,
-                "description": (
-                    "Exclude South Korean airports and operating airlines. "
-                    "Enabled by default for this traveler."
-                ),
             },
         },
         "required": ["segments"],

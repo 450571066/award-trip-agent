@@ -15,7 +15,6 @@
 - Aeroplan、Atmos、ANA stopover 规则提示
 - 详情接口失败降级、路线故障隔离和网络重试
 - 航空公司验票链接及缓存时间标记
-- 可选排除经韩国机场或由韩国航空公司执飞的结果
 - 本地 HTML 报告（默认写入 Git 忽略的 `reports/`）
 
 ## 安装到 Codex
@@ -23,7 +22,7 @@
 需要 Python 3.10+、`curl` 和 Codex CLI，不需要 API Key 或 Python 第三方依赖。
 
 ```bash
-git clone https://github.com/450571066/award-trip-agent.git
+git clone https://github.com/YOUR_USERNAME/award-trip-agent.git
 cd award-trip-agent
 codex mcp add award-trip-agent -- python3 "$PWD/award_trip_agent.py" mcp
 ```
@@ -68,7 +67,6 @@ python3 -m unittest -v
 - `programmes`：可选硬性白名单，例如 `["AC", "AF/KL"]`。
 - `delta`：每段日期前后浮动天数。
 - `point_value_cents`：每积分估值，默认 1.5 美分。
-- `exclude_korea`：可选布尔值；设为 `true` 时排除韩国机场及韩国航司，默认关闭。
 
 ## 数据边界
 
