@@ -27,6 +27,18 @@ FUNDING_STATUS_RANK = {
 CABINS = {"economy", "premium_economy", "business", "first"}
 RULES_PATH = Path(__file__).with_name("reward_rules.json")
 REPORTS_PATH = Path(__file__).with_name("reports")
+CONFIG_PATH = Path.home() / ".config" / "award-trip-agent" / "config.json"
+CONFIG_KEYS = {
+    "agent_preferences",
+    "bank_balances",
+    "banks",
+    "cabin",
+    "excluded_airlines",
+    "excluded_airports",
+    "passengers",
+    "point_value_cents",
+    "programmes",
+}
 AIRPORTS = {
     "AMS": ("Amsterdam Airport Schiphol", "Amsterdam", "Netherlands"),
     "CDG": ("Paris Charles de Gaulle Airport", "Paris", "France"),
@@ -68,6 +80,35 @@ BANK_ALIASES = {
 
 class FlightpointsError(RuntimeError):
     pass
+
+
+def load_user_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        config = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"cannot load user config: {exc}") from exc
+    if not isinstance(config, dict):
+        raise TypeError("user config must be a JSON object")
+    unknown = sorted(set(config) - CONFIG_KEYS)
+    if unknown:
+        raise ValueError(f"unknown user config keys: {', '.join(unknown)}")
+    if "agent_preferences" in config and not isinstance(
+        config["agent_preferences"], dict
+    ):
+        raise TypeError("agent_preferences must be a JSON object")
+    return config
+
+
+def apply_user_config(
+    query: dict[str, Any], config: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    config = load_user_config() if config is None else config
+    query_defaults = {
+        key: value for key, value in config.items() if key != "agent_preferences"
+    }
+    return {**query_defaults, **query}
 
 
 class FlightpointsClient:
@@ -201,6 +242,21 @@ def normalize_bank_balances(value: Any, rules: dict[str, Any]) -> dict[str, int]
     return balances
 
 
+def normalize_codes(value: Any, field: str, pattern: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise TypeError(f"{field} must be a list")
+    codes = []
+    for item in value:
+        code = str(item).strip().upper()
+        if not re.fullmatch(pattern, code):
+            raise ValueError(f"invalid code in {field}: {item}")
+        if code not in codes:
+            codes.append(code)
+    return codes
+
+
 def validate_query(
     query: dict[str, Any], rules: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -242,6 +298,12 @@ def validate_query(
     top_per_leg = int(query.get("top_per_leg", 3))
     max_plans = int(query.get("max_plans", 5))
     point_value_cents = float(query.get("point_value_cents", 1.5))
+    excluded_airports = normalize_codes(
+        query.get("excluded_airports"), "excluded_airports", r"[A-Z]{3}"
+    )
+    excluded_airlines = normalize_codes(
+        query.get("excluded_airlines"), "excluded_airlines", r"[A-Z0-9]{2,3}"
+    )
     if not 1 <= passengers <= 9:
         raise ValueError("passengers must be between 1 and 9")
     if not 0 <= delta <= 180:
@@ -284,6 +346,8 @@ def validate_query(
         "top_per_leg": top_per_leg,
         "max_plans": max_plans,
         "point_value_cents": point_value_cents,
+        "excluded_airports": excluded_airports,
+        "excluded_airlines": excluded_airlines,
     }
 
 
@@ -344,6 +408,22 @@ def candidate_cost(candidate: dict[str, Any], point_value_cents: float) -> tuple
     )
 
 
+def is_excluded(
+    candidate: dict[str, Any],
+    excluded_airports: list[str],
+    excluded_airlines: list[str],
+) -> bool:
+    airports = {candidate.get("origin"), candidate.get("destination")}
+    airlines = {str(code).upper() for code in candidate.get("operating_airlines", [])}
+    for segment in candidate.get("segments", []):
+        airports.update({segment.get("origin"), segment.get("destination")})
+        airlines.add(str(segment.get("airline_code", "")).upper())
+    return bool(
+        (airports & set(excluded_airports))
+        or (airlines & set(excluded_airlines))
+    )
+
+
 def search_leg(
     client: FlightpointsClient,
     segment: dict[str, str],
@@ -355,6 +435,8 @@ def search_leg(
     point_value_cents: float,
     banks: list[str],
     rules: dict[str, Any],
+    excluded_airports: list[str],
+    excluded_airlines: list[str],
 ) -> list[dict[str, Any]]:
     result = client.call(
         "search-flights",
@@ -408,11 +490,13 @@ def search_leg(
             "segments": [],
             "warnings": [],
         }
+        if is_excluded(candidate, excluded_airports, excluded_airlines):
+            continue
         candidates.append(decorate_transfers(candidate, banks, rules))
     candidates.sort(key=lambda item: candidate_cost(item, point_value_cents))
 
     detailed = []
-    for candidate in candidates[:top_per_leg]:
+    for candidate in candidates:
         try:
             details = client.call(
                 "get-flight-details",
@@ -432,7 +516,11 @@ def search_leg(
                 candidate["warnings"].append("No matching detailed itinerary returned")
         except FlightpointsError as exc:
             candidate["warnings"].append(f"Detail lookup failed: {exc}")
+        if is_excluded(candidate, excluded_airports, excluded_airlines):
+            continue
         detailed.append(decorate_transfers(candidate, banks, rules))
+        if len(detailed) == top_per_leg:
+            break
     detailed.sort(key=lambda item: candidate_cost(item, point_value_cents))
     return detailed
 
@@ -692,6 +780,8 @@ def plan_trip(
             query["point_value_cents"],
             query["banks"],
             rules,
+            query["excluded_airports"],
+            query["excluded_airlines"],
         )
         legs.append({"segment": segment, "options": options})
 
@@ -827,6 +917,8 @@ def format_plan(result: dict[str, Any]) -> str:
         "Source: Flightpoints cached discovery data — verify before transferring points.",
         "",
     ]
+    if query.get("excluded_airports") or query.get("excluded_airlines"):
+        lines.insert(1, "Personal airport and airline exclusions: applied")
     if query["banks"]:
         lines.insert(
             1,
@@ -966,85 +1058,129 @@ def write_html_report(
     result: dict[str, Any], output_dir: Path = REPORTS_PATH, mode: str = "plan"
 ) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
-    formatter = format_route_comparison if mode == "compare" else format_plan
+    query = result.get("query", {})
+    if not query:
+        query = next(
+            (
+                route["result"]["query"]
+                for route in result.get("route_results", [])
+                if route.get("result", {}).get("query")
+            ),
+            {"cabin": "business", "passengers": 1},
+        )
     plans = result.get("plans", [])
-    sections = []
+    cabin = str(query.get("cabin", "business"))
+    esc = lambda value: html.escape(str(value if value is not None else "—"), quote=True)
+    cards = []
     for number, plan in enumerate(plans, 1):
         route_name = plan.get("route_name")
-        heading = f"#{number}" + (f" · {route_name}" if route_name else "")
+        heading = f"方案 {number}" + (f" · {route_name}" if route_name else "")
+        funding = plan.get("funding", {})
+        funding_label = {
+            "funded": "积分充足",
+            "insufficient": "积分不足",
+            "manual_split_required": "需人工拆分转点",
+            "ratio_unconfirmed": "转点比例待确认",
+            "not_checked": "未核算余额",
+        }.get(funding.get("status"), "未核算余额")
         legs = []
         for leg in plan.get("legs", []):
-            origin = airport_label(leg.get("origin", ""))
-            destination = airport_label(leg.get("destination", ""))
             segments = []
-            for segment in leg.get("segments", []):
-                flight = " ".join(
-                    item
-                    for item in (
-                        segment.get("airline_name") or segment.get("airline_code"),
-                        segment.get("flight_number"),
-                    )
-                    if item
-                )
-                details = " · ".join(
-                    item
-                    for item in (
-                        flight,
-                        segment.get("aircraft"),
-                        duration_label(segment.get("travel_minutes")),
-                    )
-                    if item
-                )
+            for index, segment in enumerate(leg.get("segments", []), 1):
+                rating, review = business_product_review(segment, cabin)
+                layover = segment.get("layover_time")
                 segments.append(
-                    "<li>"
-                    f"{html.escape(airport_label(segment.get('origin', '')))} → "
-                    f"{html.escape(airport_label(segment.get('destination', '')))}"
-                    f"<br><small>{html.escape(details)}</small></li>"
+                    f"""
+                    <li class="segment">
+                      <div class="segment-title"><i>{index}</i><strong>{esc(segment.get('origin'))} → {esc(segment.get('destination'))}</strong><span>{esc(segment.get('flight_number') or segment.get('airline_code'))}</span></div>
+                      <div class="airports"><span>{esc(airport_label(segment.get('origin', '')))}</span><span>{esc(airport_label(segment.get('destination', '')))}</span></div>
+                      <div class="detail-grid">
+                        <div><small>执飞航司</small><b>{esc(segment.get('airline_name') or segment.get('airline_code'))}</b></div>
+                        <div><small>飞机型号</small><b>{esc(segment.get('aircraft') or '待核验')}</b></div>
+                        <div><small>飞行时间</small><b>{esc(duration_label(segment.get('travel_minutes')) or '待核验')}</b></div>
+                        <div><small>搜索舱等</small><b>{esc(cabin.title())} · 逐段待确认</b></div>
+                      </div>
+                      <div class="review"><b>商务舱产品预估 · {esc(rating)}</b><span>{esc(review)}</span></div>
+                      {f'<span class="layover">下一程中转 {esc(duration_label(layover))}</span>' if layover else ''}
+                    </li>"""
                 )
-            product = (
-                "<h4>商务舱产品预估</h4><ul>" + "".join(segments) + "</ul>"
-                if segments
-                else "<p>详细执飞机型尚未返回，请在航空公司页面核验。</p>"
-            )
+            if not segments:
+                segments.append(
+                    '<li class="empty-detail">详情接口未返回逐段航班；机型、机场与实际舱等需在航司页面核验。</li>'
+                )
             verify = leg.get("booking_url")
             verify_link = (
-                f'<p><a href="{html.escape(verify, quote=True)}" '
-                'target="_blank" rel="noopener noreferrer">航空公司验票</a></p>'
+                f'<a class="verify" href="{esc(verify)}" target="_blank" rel="noopener noreferrer">打开航司核验页面 ↗</a>'
                 if verify
-                else ""
+                else '<span class="muted">未提供核验链接</span>'
             )
             legs.append(
-                '<section class="leg">'
-                f"<h3>{html.escape(origin)} → {html.escape(destination)}</h3>"
-                f"<p>{html.escape(str(leg.get('date', '')))} · "
-                f"{leg.get('miles', 0):,.0f} miles + "
-                f"${leg.get('tax', 0):,.2f}</p>{product}{verify_link}</section>"
+                f"""
+                <section class="leg">
+                  <div class="leg-head"><div><small>出发日期</small><h3>{esc(leg.get('date'))} · {esc(leg.get('origin'))} → {esc(leg.get('destination'))}</h3></div><div class="price"><b>{float(leg.get('miles', 0)):,.0f}</b> 里程 + ${float(leg.get('tax', 0)):,.2f}</div></div>
+                  <div class="chips"><span>{esc(leg.get('program_name') or leg.get('program'))}</span><span>{esc(leg.get('seats'))} 个座位</span><span>{esc(leg.get('stops'))} 次中转</span><span>总耗时 {esc(duration_label(leg.get('duration_minutes')) or '待核验')}</span></div>
+                  <ol class="timeline">{''.join(segments)}</ol>
+                  <div class="leg-foot">{verify_link}<span>缓存发现：{esc(leg.get('last_seen') or '未知')}</span></div>
+                </section>"""
             )
-        sections.append(
-            f"<article><h2>{html.escape(heading)}</h2>{''.join(legs)}</article>"
+        remaining = ", ".join(
+            f"{bank} {points:,}"
+            for bank, points in funding.get("remaining_by_bank", {}).items()
         )
+        cards.append(
+            f"""
+            <article class="plan">
+              <header class="plan-head"><div><span class="eyebrow">{esc(heading)}</span><h2>{esc(' + '.join(plan.get('programs', [])) or '奖励机票方案')}</h2></div><span class="status status-{esc(funding.get('status', 'not_checked'))}">{esc(funding_label)}</span></header>
+              <div class="metrics"><div><small>航空里程</small><strong>{float(plan.get('total_points', 0)):,.0f}</strong></div><div><small>税费</small><strong>${float(plan.get('total_tax_usd', 0)):,.2f}</strong></div><div><small>中转</small><strong>{esc(plan.get('total_stops', 0))} 次</strong></div><div><small>估算综合成本</small><strong>${float(plan.get('estimated_cost_usd', 0)):,.2f}</strong></div></div>
+              {''.join(legs)}
+              {f'<p class="balance">出票后预计剩余：{esc(remaining)}</p>' if remaining else ''}
+            </article>"""
+        )
+    route_summary = " · ".join(
+        f"{segment.get('origin')}→{segment.get('destination')} {segment.get('date')}"
+        for segment in query.get("segments", [])
+    ) or ("路线横向比较" if mode == "compare" else "奖励机票搜索")
+    exclusion_badge = (
+        '<span class="shield">✓ 个人排除规则已应用</span>'
+        if query.get("excluded_airports") or query.get("excluded_airlines")
+        else '<span class="shield off">未设置路线排除</span>'
+    )
     report = f"""<!doctype html>
 <html lang="zh-CN">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Award Trip Report</title>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>奖励机票可视化报告</title>
 <style>
-body{{font:16px/1.55 system-ui,sans-serif;max-width:960px;margin:auto;padding:32px;color:#172033}}
-article,.leg{{border:1px solid #d9e0ea;border-radius:12px;padding:16px;margin:16px 0}}
-pre{{white-space:pre-wrap;background:#f5f7fa;padding:16px;border-radius:12px;overflow:auto}}
-small{{color:#526071}}
+:root{{--ink:#141326;--muted:#697086;--line:#e6e6f0;--accent:#6557d9;--bg:#f3f1fa}}
+*{{box-sizing:border-box}} body{{margin:0;background:radial-gradient(circle at 90% 0,#ded8ff 0,transparent 30%),var(--bg);color:var(--ink);font:15px/1.55 ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}}
+main{{width:min(1120px,calc(100% - 32px));margin:32px auto 72px}} .hero{{padding:34px;border-radius:28px;background:linear-gradient(135deg,#17132c,#392d73);color:#fff;box-shadow:0 22px 70px #32256d25}}
+.hero h1{{font-size:clamp(32px,5vw,54px);line-height:1.05;margin:10px 0}} .hero p{{max-width:780px;margin:0;color:#ddd9f2}} .hero-row,.plan-head,.leg-head,.leg-foot{{display:flex;align-items:center;justify-content:space-between;gap:18px}}
+.eyebrow{{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#9c91f4;font-weight:800}} .shield{{padding:8px 12px;border-radius:999px;background:#19433a;color:#adf2d7;font-weight:800}} .shield.off{{background:#59402d;color:#ffe1bc}}
+.summary,.chips{{display:flex;gap:8px;flex-wrap:wrap}} .summary{{margin-top:22px}} .summary span{{padding:7px 11px;border:1px solid #ffffff28;border-radius:999px;color:#ece9ff}}
+.plan{{margin-top:24px;padding:28px;border:1px solid #fff;background:#ffffffdf;backdrop-filter:blur(12px);border-radius:24px;box-shadow:0 12px 40px #32256d12}} .plan-head h2{{margin:3px 0 0;font-size:25px}}
+.status{{padding:7px 12px;border-radius:999px;background:#eef0f5;color:#4b5563;font-weight:800;white-space:nowrap}} .status-funded{{background:#dff8ee;color:#116148}} .status-insufficient{{background:#ffe2e2;color:#9b2525}}
+.metrics{{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:22px 0}} .metrics>div,.detail-grid>div{{padding:14px;border:1px solid var(--line);border-radius:16px;background:#fbfbfe}} small{{display:block;color:var(--muted);font-size:12px}} .metrics strong{{display:block;margin-top:3px;font-size:20px}}
+.leg{{padding-top:22px;margin-top:22px;border-top:1px solid var(--line)}} .leg h3{{margin:2px 0;font-size:20px}} .price{{text-align:right;color:var(--accent)}} .price b{{font-size:22px}} .chips{{margin:14px 0}} .chips span{{padding:6px 10px;border-radius:9px;background:#f0eefc;color:#4639a6;font-weight:700;font-size:13px}}
+.timeline{{list-style:none;padding:0;margin:0;display:grid;gap:12px}} .segment{{padding:18px;border:1px solid var(--line);border-radius:18px;background:#fff}} .segment-title{{display:flex;gap:10px;align-items:center;flex-wrap:wrap}} .segment-title strong{{font-size:18px}} .segment-title i{{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-style:normal;font-weight:800}}
+.airports{{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0;color:var(--muted);font-size:13px}} .detail-grid{{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}} .detail-grid>div{{padding:10px}} .detail-grid b{{display:block;margin-top:2px;font-size:13px}}
+.review{{margin-top:12px;padding:12px 14px;border-radius:12px;background:#f6f4ff;color:#4c4671}} .review b,.review span{{display:block}} .review b{{color:#4034a4}} .layover{{display:inline-block;margin-top:10px;padding:6px 9px;border-radius:8px;background:#fff2d6;color:#7b5100;font-weight:700}}
+.leg-foot{{margin-top:13px;color:var(--muted);font-size:13px}} .verify{{color:var(--accent);font-weight:800;text-decoration:none}} .balance,.empty-detail{{padding:12px 14px;border-radius:12px;background:#eefaf6;color:#225f4d}} .muted,footer{{color:var(--muted)}} footer{{margin-top:22px;font-size:13px}}
+@media(max-width:760px){{main{{width:min(100% - 20px,1120px);margin-top:10px}}.hero,.plan{{padding:20px;border-radius:20px}}.hero-row,.plan-head,.leg-head,.leg-foot{{align-items:flex-start;flex-direction:column}}.metrics,.detail-grid,.airports{{grid-template-columns:1fr 1fr}}.price{{text-align:left}}}}
+@media(max-width:440px){{.metrics,.detail-grid,.airports{{grid-template-columns:1fr}}}}
 </style>
-<h1>Award Trip Report</h1>
-{"".join(sections) if sections else "<p>没有找到完整行程。</p>"}
-<h2>搜索摘要</h2>
-<pre>{html.escape(formatter(result))}</pre>
-<p><strong>重要：</strong>缓存结果不等于可出票库存；转点前请在航空公司页面核验。</p>
-</html>
+</head><body><main>
+<section class="hero"><div class="hero-row"><span class="eyebrow">Award Flight Intelligence</span>{exclusion_badge}</div><h1>奖励机票<br>可视化报告</h1><p>{esc(route_summary)}。缓存结果不等于可出票库存；转点前必须逐段确认舱等、座位、机型、里程与税费。</p><div class="summary"><span>{esc(cabin.title())}</span><span>{esc(query.get('passengers', 1))} 位乘客</span><span>{len(plans)} 个候选</span></div></section>
+{"".join(cards) if cards else '<article class="plan"><h2>未找到完整方案</h2><p>这不等于实时无票；可能是缓存无匹配、个人排除规则生效或详情查询失败。</p></article>'}
+<footer>商务舱评价为基于航司与机型的保守预估，不代表具体航班座椅已确认。生成时间：{esc(result.get('generated_at') or datetime.now(timezone.utc).isoformat())}</footer>
+</main></body></html>
 """
-    filename = f"award-trip-{mode}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.html"
+    filename = f"award-trip-{mode}-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.html"
     path = output_dir / filename
     path.write_text(report, encoding="utf-8")
-    return path
+    result["html_report"] = {
+        "path": str(path.resolve()),
+        "uri": path.resolve().as_uri(),
+        "mime_type": "text/html",
+    }
+    return path.resolve()
 
 
 def airport_label(code: str) -> str:
@@ -1057,6 +1193,28 @@ def duration_label(minutes: Any) -> str:
         return ""
     hours, remainder = divmod(int(minutes), 60)
     return f"{hours}h {remainder}m"
+
+
+def business_product_review(
+    segment: dict[str, Any], cabin: str
+) -> tuple[str, str]:
+    if cabin != "business":
+        return "逐段核验", f"本次搜索舱等为 {cabin}，以出票页和座位图为准。"
+    code = str(segment.get("airline_code", "")).upper()
+    aircraft = str(segment.get("aircraft", "")).upper()
+    widebody = any(
+        model in aircraft
+        for model in ("747", "777", "787", "A330", "A340", "A350", "A380")
+    )
+    if code in {"NH", "JL", "BR", "SQ", "QR", "CX"} and widebody:
+        return "优秀", "优质长途商务舱概率高；仍需核对具体座椅版本和是否全平躺。"
+    if code in {"UA", "AC", "AF", "KL", "PR", "EK"} and widebody:
+        return "很好", "长途宽体商务舱通常为平躺座椅；旧版机舱或临时换机可能影响体验。"
+    if widebody:
+        return "良好", "宽体机长途商务舱配置概率较高，请在转点前核对座位图。"
+    if aircraft:
+        return "区域产品", "窄体机商务舱通常不是全平躺座椅，适合较短航段。"
+    return "待核验", "缺少具体机型或座椅版本，暂时不能可靠评价产品。"
 
 
 TOOL_SCHEMA = {
@@ -1138,6 +1296,16 @@ TOOL_SCHEMA = {
                 "default": 1.5,
                 "description": "Point valuation used to balance miles against cash fees.",
             },
+            "excluded_airports": {
+                "type": "array",
+                "items": {"type": "string", "pattern": "^[A-Za-z]{3}$"},
+                "description": "Optional IATA airport codes to exclude locally.",
+            },
+            "excluded_airlines": {
+                "type": "array",
+                "items": {"type": "string", "pattern": "^[A-Za-z0-9]{2,3}$"},
+                "description": "Optional operating-airline codes to exclude locally.",
+            },
         },
         "required": ["segments"],
         "additionalProperties": False,
@@ -1203,11 +1371,12 @@ def run_mcp_server() -> None:
                 result = {"tools": TOOL_SCHEMAS}
             elif method == "tools/call":
                 params = request.get("params", {})
+                arguments = apply_user_config(params.get("arguments", {}))
                 if params.get("name") == TOOL_SCHEMA["name"]:
-                    planned = plan_trip(params.get("arguments", {}))
+                    planned = plan_trip(arguments)
                     text = format_plan(planned)
                 elif params.get("name") == COMPARE_TOOL_SCHEMA["name"]:
-                    planned = compare_routes(params.get("arguments", {}))
+                    planned = compare_routes(arguments)
                     text = format_route_comparison(planned)
                 else:
                     raise ValueError(f"unknown tool: {params.get('name')}")
@@ -1266,7 +1435,7 @@ def main() -> int:
         run_mcp_server()
         return 0
     try:
-        query = json.loads(args.config.read_text())
+        query = apply_user_config(json.loads(args.config.read_text()))
         if args.command == "compare":
             result = compare_routes(query)
             print(format_route_comparison(result))

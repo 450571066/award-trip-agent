@@ -15,6 +15,9 @@
 - Aeroplan、Atmos、ANA stopover 规则提示
 - 详情接口失败降级、路线故障隔离和网络重试
 - 航空公司验票链接及缓存时间标记
+- 每次 MCP 搜索自动生成可打开的响应式 HTML 报告，包含机场、机型、逐段舱等提醒、
+  商务舱产品预估、积分税费、余额状态与验票链接
+- 可选按机场或执飞航司代码排除结果
 - 本地 HTML 报告（默认写入 Git 忽略的 `reports/`）
 
 ## 安装到 Codex
@@ -67,6 +70,38 @@ python3 -m unittest -v
 - `programmes`：可选硬性白名单，例如 `["AC", "AF/KL"]`。
 - `delta`：每段日期前后浮动天数。
 - `point_value_cents`：每积分估值，默认 1.5 美分。
+- `excluded_airports`：可选 IATA 机场代码排除列表。
+- `excluded_airlines`：可选执飞航司代码排除列表。
+
+MCP 每次调用都会在项目的 `reports/` 目录生成一份自包含
+HTML，并在工具响应中返回可打开的 `resource_link`。商务舱产品评价是根据航司和机型
+做出的保守预估，不代表具体航班座椅版本已确认。
+
+## 可选的本机个人配置
+
+个人默认值可以放在仓库外的 `~/.config/award-trip-agent/config.json`：
+
+```bash
+mkdir -p ~/.config/award-trip-agent
+cp config.example.json ~/.config/award-trip-agent/config.json
+```
+
+```json
+{
+  "cabin": "business",
+  "banks": ["amex"],
+  "bank_balances": {"amex": 100000},
+  "excluded_airports": ["LHR"],
+  "excluded_airlines": ["BA"]
+}
+```
+
+该文件不会进入仓库，也不会发送给 Flightpoints。每次工具调用中明确提供的参数优先于
+个人配置；没有个人配置时，MCP 使用中性默认值，不排除任何机场或航司。
+可选的 `agent_preferences` 对象可保存本地工作流设置，不会合并到航班查询。
+
+仓库只跟踪空白的 `config.example.json`。不要把真实配置复制到该示例文件；根目录下的
+`config.json` 和 `user-config.json` 也已加入 Git 忽略规则，作为额外防护。
 
 ## 数据边界
 

@@ -12,3 +12,8 @@ last-results.json
 result.json
 comparison.json
 reports/
+
+# Real per-user settings must stay outside the repository. These names are also
+# ignored in case someone copies a private config into the project by mistake.
+/config.json
+/user-config.json

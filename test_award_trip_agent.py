@@ -123,7 +123,86 @@ class FundingRankingClient:
         }
 
 
+class ExclusionFilterClient:
+    def call(self, tool, arguments):
+        if tool != "search-flights":
+            return {"flights": []}
+        return {
+            "is_complete": True,
+            "flights": [
+                {
+                    "program": "AC",
+                    "program_name": "Aeroplan",
+                    "airline": "Air Canada",
+                    "origin": arguments["origin"],
+                    "destination": arguments["destination"],
+                    "departure_date": arguments["departure_date"],
+                    "business_miles": 75000,
+                    "business_tax": 20,
+                    "business_seats": 2,
+                    "business_stops": 1,
+                    "business_airlines_codes": ["XX"],
+                },
+                {
+                    "program": "NH",
+                    "program_name": "ANA Mileage Club",
+                    "airline": "ANA",
+                    "origin": arguments["origin"],
+                    "destination": arguments["destination"],
+                    "departure_date": arguments["departure_date"],
+                    "business_miles": 85000,
+                    "business_tax": 80,
+                    "business_seats": 1,
+                    "business_stops": 1,
+                    "business_airlines_codes": ["NH"],
+                },
+            ],
+        }
+
+
 class AwardTripAgentTest(unittest.TestCase):
+    def test_route_exclusions_are_neutral_and_configurable(self):
+        neutral = agent.validate_query(
+            {
+                "segments": [
+                    {"origin": "SFO", "destination": "PEK", "date": "2026-10-20"}
+                ]
+            }
+        )
+        self.assertEqual(neutral["excluded_airports"], [])
+        self.assertEqual(neutral["excluded_airlines"], [])
+        result = agent.plan_trip(
+            {
+                "segments": [
+                    {"origin": "SFO", "destination": "PEK", "date": "2026-10-20"}
+                ],
+                "top_per_leg": 2,
+                "excluded_airlines": ["XX"],
+            },
+            ExclusionFilterClient(),
+        )
+        self.assertEqual([plan["programs"] for plan in result["plans"]], [["NH"]])
+
+    def test_private_config_merges_defaults_without_overriding_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "agent_preferences": {"example_flag": True},
+                        "cabin": "business",
+                        "bank_balances": {"amex": 12345},
+                        "excluded_airports": ["ICN"],
+                    }
+                )
+            )
+            config = agent.load_user_config(path)
+        merged = agent.apply_user_config({"cabin": "first", "segments": []}, config)
+        self.assertEqual(merged["cabin"], "first")
+        self.assertEqual(merged["bank_balances"], {"amex": 12345})
+        self.assertEqual(merged["excluded_airports"], ["ICN"])
+        self.assertNotIn("agent_preferences", merged)
+
     def test_html_report_contains_flight_product_details(self):
         planned = {
             "generated_at": "2026-08-01T09:00:00+00:00",
@@ -143,6 +222,8 @@ class AwardTripAgentTest(unittest.TestCase):
                 "cabin": "business",
                 "passengers": 1,
                 "delta": 3,
+                "excluded_airports": ["ICN", "GMP"],
+                "excluded_airlines": ["KE", "OZ"],
                 "banks": ["capital_one"],
                 "point_value_cents": 1.5,
             },
@@ -208,6 +289,7 @@ class AwardTripAgentTest(unittest.TestCase):
         self.assertIn("San Francisco International Airport", html)
         self.assertIn("Boeing 777-200/300", html)
         self.assertIn("商务舱产品预估", html)
+        self.assertIn("个人排除规则已应用", html)
 
     def test_two_leg_plan_is_ranked_and_filtered(self):
         result = agent.plan_trip(
@@ -564,6 +646,7 @@ class AwardTripAgentTest(unittest.TestCase):
             mock.patch.object(sys, "stdin", stdin),
             mock.patch.object(sys, "stdout", stdout),
             mock.patch.object(agent, "plan_trip", return_value=planned) as planner,
+            mock.patch.object(agent, "load_user_config", return_value={}),
             mock.patch.object(
                 agent,
                 "write_html_report",
