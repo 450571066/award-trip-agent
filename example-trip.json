@@ -1,0 +1,28 @@
+{
+  "segments": [
+    {
+      "origin": "JFK",
+      "destination": "LHR",
+      "date": "2026-10-10"
+    },
+    {
+      "origin": "LHR",
+      "destination": "CDG",
+      "date": "2026-10-16"
+    }
+  ],
+  "cabin": "business",
+  "passengers": 1,
+  "delta": 1,
+  "banks": [
+    "amex",
+    "chase"
+  ],
+  "bank_balances": {
+    "amex": 100000,
+    "chase": 50000
+  },
+  "top_per_leg": 2,
+  "max_plans": 5,
+  "point_value_cents": 1.5
+}

@@ -1,0 +1,65 @@
+{
+  "routes": [
+    {
+      "name": "London stopover",
+      "segments": [
+        {
+          "origin": "JFK",
+          "destination": "LHR",
+          "date": "2026-10-10"
+        },
+        {
+          "origin": "LHR",
+          "destination": "CDG",
+          "date": "2026-10-16"
+        }
+      ]
+    },
+    {
+      "name": "Amsterdam stopover",
+      "segments": [
+        {
+          "origin": "JFK",
+          "destination": "AMS",
+          "date": "2026-10-10"
+        },
+        {
+          "origin": "AMS",
+          "destination": "CDG",
+          "date": "2026-10-16"
+        }
+      ]
+    },
+    {
+      "name": "Dublin stopover",
+      "segments": [
+        {
+          "origin": "JFK",
+          "destination": "DUB",
+          "date": "2026-10-10"
+        },
+        {
+          "origin": "DUB",
+          "destination": "CDG",
+          "date": "2026-10-16"
+        }
+      ]
+    }
+  ],
+  "cabin": "business",
+  "passengers": 1,
+  "delta": 1,
+  "banks": [
+    "amex",
+    "chase",
+    "capital_one"
+  ],
+  "bank_balances": {
+    "amex": 100000,
+    "chase": 50000,
+    "capital_one": 75000
+  },
+  "top_per_leg": 2,
+  "max_plans": 5,
+  "point_value_cents": 1.5
+}

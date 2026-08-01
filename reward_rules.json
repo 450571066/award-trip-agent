@@ -1,0 +1,135 @@
+{
+  "last_verified": "2026-07-30",
+  "banks": {
+    "amex": {
+      "name": "American Express Membership Rewards",
+      "source": "https://global.americanexpress.com/rewards/transfer?request_type=authreg_mr",
+      "increments": {
+        "B6": 250,
+        "QF": 500
+      },
+      "programmes": {
+        "EI": 1.0,
+        "AM": 1.6,
+        "AC": 1.0,
+        "AF/KL": 1.0,
+        "NH": 1.0,
+        "AV": 1.0,
+        "CX": 0.8,
+        "DL": 1.0,
+        "EK": 0.8,
+        "IB": 1.0,
+        "B6": 0.8,
+        "QF": 1.0,
+        "QR": 1.0,
+        "SQ": 1.0,
+        "BA": 1.0,
+        "VS": 1.0
+      }
+    },
+    "chase": {
+      "name": "Chase Ultimate Rewards",
+      "source": "https://www.chase.com/content/chase-ux/en/personal/credit-cards/education/basics/how-to-transfer-chase-ultimate-rewards-points",
+      "programmes": {
+        "EI": 1.0,
+        "AC": 1.0,
+        "BA": 1.0,
+        "AF/KL": 1.0,
+        "IB": 1.0,
+        "B6": 1.0,
+        "SQ": 1.0,
+        "WN": 1.0,
+        "UA": 1.0,
+        "VS": 1.0
+      }
+    },
+    "capital_one": {
+      "name": "Capital One Miles",
+      "source": "https://www.capitalone.com/learn-grow/money-management/venture-miles-transfer-partnerships/",
+      "programmes": {
+        "AM": 1.0,
+        "AC": 1.0,
+        "AV": 1.0,
+        "BA": 1.0,
+        "CX": 1.0,
+        "EY": 1.0,
+        "AY": 1.0,
+        "AF/KL": 1.0,
+        "QF": 1.0,
+        "QR": 1.0,
+        "SQ": 1.0,
+        "TP": 1.0,
+        "TK": 1.0,
+        "VS": 1.0,
+        "EK": 0.75,
+        "BR": 0.75,
+        "JL": 0.75,
+        "B6": 0.6
+      }
+    },
+    "citi": {
+      "name": "Citi ThankYou Rewards",
+      "source": "https://www.citi.com/credit-cards/money-management/citi-thankyou-rewards-faqs",
+      "note": "Transfer ratios depend on the Citi card and must be confirmed before transfer.",
+      "programmes": {
+        "AM": null,
+        "AA": null,
+        "AV": null,
+        "CX": null,
+        "EK": null,
+        "EY": null,
+        "BR": null,
+        "AF/KL": null,
+        "B6": null,
+        "QF": null,
+        "QR": null,
+        "SQ": null,
+        "TG": null,
+        "TK": null,
+        "VS": null
+      }
+    },
+    "bilt": {
+      "name": "Bilt Rewards",
+      "source": "https://www.bilt.com/",
+      "programmes": {
+        "UA": 1.0,
+        "AS": 1.0,
+        "WN": 1.0,
+        "BA": 1.0,
+        "JL": 1.0,
+        "AF/KL": 1.0,
+        "VS": 1.0,
+        "AC": 1.0,
+        "TK": 1.0,
+        "EI": 1.0,
+        "TP": 1.0,
+        "IB": 1.0,
+        "CX": 1.0,
+        "AV": 1.0,
+        "EY": 1.0,
+        "EK": 1.0
+      }
+    }
+  },
+  "stopovers": {
+    "AC": {
+      "name": "Aeroplan",
+      "max_days": 45,
+      "summary": "International rewards may add one stopover per direction for 5,000 points; stopovers must be outside Canada and the U.S., last over 24 hours, and be no longer than 45 days.",
+      "source": "https://www.aircanada.com/ca/en/aco/home/aeroplan/redeem/air-canada.html/"
+    },
+    "AS": {
+      "name": "Atmos Rewards",
+      "max_days": 14,
+      "summary": "Eligible international one-way awards may include one enroute stopover of up to 14 days.",
+      "source": "https://www.alaskaair.com/content/mileage-plan/earn-use-miles/award-chart-Africa.aspx"
+    },
+    "NH": {
+      "name": "ANA Mileage Club",
+      "requires_roundtrip": true,
+      "summary": "One-way awards do not permit stopovers. Eligible round trips departing outside Japan may include one stopover besides the destination.",
+      "source": "https://www.ana.co.jp/en/jp/guide/amc/award/international/usage/"
+    }
+  }
+}

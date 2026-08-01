@@ -1,0 +1,14 @@
+.DS_Store
+.env
+.env.*
+.ruff_cache/
+.venv/
+__pycache__/
+*.py[cod]
+*.backup-*
+
+# Local trip searches may contain travel plans or point balances.
+last-results.json
+result.json
+comparison.json
+reports/
